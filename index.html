@@ -91,7 +91,7 @@ html.picking,html.picking *{cursor:crosshair!important}#eye.on{color:var(--sel);
 </style></head><body>
 <div class="top"><h1>Pulsar 預設圖</h1><div class="top2"><span class="seg"><button data-v="0">A 版</button><button data-v="1">B 版</button><span id="fx" style="display:contents"></span></span><button id="fadd" title="把目前的封面＋頭像存成一個新按鈕">＋ 暫存新版</button>
   <span hidden><span class="deg" id="deg"></span><button data-p="0">A</button><button data-p="6">B</button><button data-p="2">半透明</button><span id="cvx"></span><button id="cvadd"></button><button data-a="1">A</button><button data-a="0">B</button><button data-a="2">C</button><span id="avx"></span><button id="avadd"></button></span>
-  <label>人形不透明 <input type="range" id="aop" min="50" max="100"><span id="aopv"></span></label>
+  <label>icon不透明度 <input type="range" id="aop" min="50" max="100"><span id="aopv"></span></label>
   <label><input type="checkbox" id="agl"> 柔光</label><span class="deg" id="adeg" hidden></span>
   <span id="cvc" style="display:contents"></span></div></div>
 <div id="dl"><button id="fexp" title="把定稿頁的暫存版本存成檔案，給 Claude 讀">匯出暫存</button><button id="asvg"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:6px"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>匯出封面＋頭像</button></div>
@@ -198,9 +198,22 @@ const avFile=ext=>`default-avatar-${avName}-${av.deg}deg-${av.stops.map(x=>x[1].
 const save=(blob,name)=>{const l=document.createElement("a");l.href=URL.createObjectURL(blob);l.download=name;l.click()};
 // 一次匯出：頭像 SVG＋封面橫式 3200×900＋直式 1200×1200 JPG（間隔一點，避免瀏覽器擋連續下載）
 $("asvg").onclick=()=>{const tag=`${clear?"clear":"full"}-${deg}deg`+(clear?"":"-w"+WH);
-  save(new Blob([avSVG()],{type:"image/svg+xml"}),avFile("svg"));
-  setTimeout(()=>save(new Blob([cvSVG(3200,900)],{type:"image/svg+xml"}),`default-cover-${tag}-3200x900.svg`),400);
-  setTimeout(()=>save(new Blob([cvSVG(1200,1200)],{type:"image/svg+xml"}),`default-vertical-${tag}-1200x1200.svg`),900)};
+  save(zipBlob([[avFile("svg"),avSVG()],[`default-cover-${tag}-3200x900.svg`,cvSVG(3200,900)],[`default-vertical-${tag}-1200x1200.svg`,cvSVG(1200,1200)]]),`pulsar-default-${tag}.zip`)};
+// 一次匯出成一個 zip（頭像 SVG＋封面橫式＋直式）；不壓縮（store），不用外部套件
+function zipBlob(files){const enc=new TextEncoder(),T=zipBlob.T||(zipBlob.T=Array.from({length:256},(_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;return c>>>0}));
+  const crc=b=>{let c=~0;for(const x of b)c=T[(c^x)&255]^(c>>>8);return (~c)>>>0};
+  const d=new Date(),dt=((d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1)),dd=(((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate());
+  const parts=[],cen=[];let off=0;
+  for(const [n,t] of files){const nm=enc.encode(n),da=enc.encode(t),c=crc(da),h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);h.setUint16(10,dt,true);h.setUint16(12,dd,true);
+    h.setUint32(14,c,true);h.setUint32(18,da.length,true);h.setUint32(22,da.length,true);h.setUint16(26,nm.length,true);h.setUint16(28,0,true);
+    parts.push(h,nm,da);
+    const e=new DataView(new ArrayBuffer(46));e.setUint32(0,0x02014b50,true);e.setUint16(4,20,true);e.setUint16(6,20,true);e.setUint16(8,0x0800,true);e.setUint16(10,0,true);
+    e.setUint16(12,dt,true);e.setUint16(14,dd,true);e.setUint32(16,c,true);e.setUint32(20,da.length,true);e.setUint32(24,da.length,true);e.setUint16(28,nm.length,true);e.setUint32(42,off,true);
+    cen.push(e,nm);off+=30+nm.length+da.length}
+  const cs=cen.reduce((a,x)=>a+x.byteLength,0),z=new DataView(new ArrayBuffer(22));
+  z.setUint32(0,0x06054b50,true);z.setUint16(8,files.length,true);z.setUint16(10,files.length,true);z.setUint32(12,cs,true);z.setUint32(16,off,true);
+  return new Blob([...parts,...cen,z],{type:"application/zip"})}
 // 封面 SVG：漸層線算法同 CSS／jpg()；顆粒用 round8 的 feTurbulence（3.5%，防色階斷層）；半透明款含石墨底
 function cvSVG(W,H){const a=deg*Math.PI/180,dx=Math.sin(a),dy=-Math.cos(a),L=Math.abs(W*dx)+Math.abs(H*dy),r=n=>Math.round(n*100)/100;
   const st=ES().map(([o,c])=>clear?`<stop offset="${r(o)}" stop-color="${TINT}" stop-opacity="${c}"/>`:`<stop offset="${r(o)}" stop-color="${c}"/>`).join("");
